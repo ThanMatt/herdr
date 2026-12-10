@@ -253,6 +253,10 @@ pub struct PaneSelectionReadParams {
     pub cursor: PaneTextPoint,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_revision: Option<u64>,
+    /// Read the rectangle with `anchor` and `cursor` as opposite corners
+    /// (vim visual-block), one line per row with trailing blanks trimmed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub block: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

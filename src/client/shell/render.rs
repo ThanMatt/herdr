@@ -191,10 +191,10 @@ pub(super) fn render_mode_bar(
                         (" cancel".to_owned(), base),
                     ]);
                 } else {
-                    let select = if copy_mode.selection.is_some() {
-                        "selecting"
-                    } else {
-                        "select"
+                    let select = match copy_mode.selection {
+                        None => "select",
+                        Some(ClientCopySelection::Block { .. }) => "block",
+                        Some(_) => "selecting",
                     };
                     let match_status = copy_mode
                         .search_current_global
@@ -216,7 +216,7 @@ pub(super) fn render_mode_bar(
                         (" search  ".to_owned(), base),
                         ("n/N".to_owned(), key),
                         (format!(" repeat{match_status}  "), base),
-                        ("v/space".to_owned(), key),
+                        ("v/V/^v".to_owned(), key),
                         (format!(" {select}  "), base),
                         ("y/enter".to_owned(), key),
                         (" copy  ".to_owned(), base),

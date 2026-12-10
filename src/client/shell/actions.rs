@@ -239,6 +239,7 @@ impl ClientShellState {
                                 col: cursor.1,
                             },
                             content_revision: Some(content_revision),
+                            block: selection.is_block(),
                         })
                     })
                     .flatten();
@@ -283,6 +284,7 @@ impl ClientShellState {
             // between the displayed frame and this request must not reject the copy.
             .filter(|_| !live);
         let (anchor, cursor) = selection.ordered_cells();
+        let block = selection.is_block();
         self.push_endpoint_method_with_kind(
             crate::api::schema::Method::PaneSelectionRead(
                 crate::api::schema::PaneSelectionReadParams {
@@ -296,6 +298,7 @@ impl ClientShellState {
                         col: cursor.1,
                     },
                     content_revision,
+                    block,
                 },
             ),
             PendingEndpointKind::SelectionCopy,

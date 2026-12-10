@@ -210,6 +210,11 @@ impl ClientShellState {
                 self.move_copy_page(1, true, outcome);
                 return;
             }
+            (KeyCode::Char('v'), modifiers) if modifiers.contains(KeyModifiers::CONTROL) => {
+                self.begin_copy_block_selection();
+                outcome.repaint = true;
+                return;
+            }
             _ => {}
         }
 
@@ -792,6 +797,20 @@ impl ClientShellState {
         }
     }
 
+    /// Vim ctrl+v. From a character selection it keeps the anchor and turns
+    /// the selection into a block, as vim does; otherwise it starts one here.
+    fn begin_copy_block_selection(&mut self) {
+        let Some(copy_mode) = self.copy_mode.as_mut() else {
+            return;
+        };
+        let anchor = match copy_mode.selection {
+            Some(ClientCopySelection::Character { anchor }) => anchor,
+            _ => copy_mode.cursor,
+        };
+        copy_mode.selection = Some(ClientCopySelection::Block { anchor });
+        self.sync_copy_selection();
+    }
+
     pub(super) fn sync_copy_selection(&mut self) {
         let Some(copy_mode) = self.copy_mode.as_ref() else {
             return;
@@ -807,6 +826,11 @@ impl ClientShellState {
                     (copy_mode.cursor.row, copy_mode.cursor.col),
                 )
             }
+            ClientCopySelection::Block { anchor } => crate::selection::Selection::absolute_block(
+                copy_mode.pane_id.clone(),
+                (anchor.row, anchor.col),
+                (copy_mode.cursor.row, copy_mode.cursor.col),
+            ),
             ClientCopySelection::Linewise { anchor_row } => {
                 crate::selection::Selection::line_range(
                     copy_mode.pane_id.clone(),

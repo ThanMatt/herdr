@@ -309,6 +309,25 @@ mod tests {
             actual.remove("pane.copy_motion").as_deref(),
             Some("46beb85cba34f239eb758e53ee94175491f6317935e97da8ecee8ed9e2751e2f")
         );
+        // Personal fork: selection reads gained the optional `block` flag (vim
+        // ctrl+v), which `command.invoke` carries too. It is omitted when false,
+        // so stream reads are unchanged; a stock endpoint ignores the flag and
+        // returns the stream text between the same corners.
+        for (method, fixture, fork) in [
+            (
+                "pane.selection.read",
+                "2f7b0fdf4f0fc1f1fe9ab4d962c833dd39a1e9bd866d77bbf0031f8b2c485534",
+                "0a4c98978581fbadfa7741a8c939ee161c9da939543c79d70b4970e0d2cdeb57",
+            ),
+            (
+                "command.invoke",
+                "b16817652442b1ea2405e60a0443826a55baca461e938f524e79b16a675c5899",
+                "ac6dadea8cc3a4e19fa7e82603689c9f615aa3a11f2426cb2dec275c6852fb6f",
+            ),
+        ] {
+            assert_eq!(expected.remove(method).as_deref(), Some(fixture), "{method}");
+            assert_eq!(actual.remove(method).as_deref(), Some(fork), "{method}");
+        }
 
         assert_eq!(
             actual, expected,

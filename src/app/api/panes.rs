@@ -255,11 +255,13 @@ impl App {
         {
             return Err(("stale_content", "pane content changed".to_owned()));
         }
-        let selection = crate::selection::Selection::absolute_range(
-            pane_id,
-            (params.anchor.row, params.anchor.col),
-            (params.cursor.row, params.cursor.col),
-        );
+        let anchor = (params.anchor.row, params.anchor.col);
+        let cursor = (params.cursor.row, params.cursor.col);
+        let selection = if params.block {
+            crate::selection::Selection::absolute_block(pane_id, anchor, cursor)
+        } else {
+            crate::selection::Selection::absolute_range(pane_id, anchor, cursor)
+        };
         let Some(text) = runtime.extract_selection(&selection) else {
             return Err((
                 "selection_unavailable",
@@ -2589,6 +2591,7 @@ mod tests {
             anchor: crate::api::schema::PaneTextPoint { row: 0, col: 0 },
             cursor: crate::api::schema::PaneTextPoint { row: 0, col: 4 },
             content_revision: Some(revision),
+            block: false,
         };
         assert_eq!(
             app.pane_selection_text(&params).unwrap_err().0,
@@ -2604,6 +2607,53 @@ mod tests {
                 pane_id: public_pane_id,
                 text: "hello".into(),
             }
+        );
+    }
+
+    #[tokio::test]
+    async fn api_block_selection_reads_the_rectangle_without_padding() {
+        let (mut app, public_pane_id) = app_with_test_workspace();
+        let pane_id = app.state.workspaces[0].tabs[0].root_pane;
+        // An agent's code block: a two-column left margin and lines padded
+        // with trailing blanks out to the block's width.
+        app.state.insert_test_runtime(
+            pane_id,
+            crate::terminal::TerminalRuntime::test_with_scrollback_bytes(
+                30,
+                5,
+                1000,
+                b"  fn main() {          \r\n      println!(\"hi\");  \r\n  }                    ",
+            ),
+        );
+        let read = |anchor: PaneTextPoint, cursor: PaneTextPoint, block: bool| {
+            app.pane_selection_text(&PaneSelectionReadParams {
+                pane_id: public_pane_id.clone(),
+                anchor,
+                cursor,
+                content_revision: None,
+                block,
+            })
+            .unwrap()
+        };
+        let top_left = PaneTextPoint { row: 0, col: 2 };
+        let bottom_right = PaneTextPoint { row: 2, col: 24 };
+        let expected = "fn main() {\n    println!(\"hi\");\n}";
+
+        assert_eq!(read(top_left, bottom_right, true), expected);
+        // Corners in either order, including bottom-left to top-right.
+        assert_eq!(read(bottom_right, top_left, true), expected);
+        assert_eq!(
+            read(
+                PaneTextPoint { row: 2, col: 2 },
+                PaneTextPoint { row: 0, col: 24 },
+                true
+            ),
+            expected
+        );
+        // The same corners as a stream selection keep the margin on later rows.
+        assert_eq!(
+            read(top_left, bottom_right, false),
+            "fn main() {\n      println!(\"hi\");\n  }"
         );
     }
 

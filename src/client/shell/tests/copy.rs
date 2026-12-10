@@ -2479,3 +2479,53 @@ fn ctrl_bracket_closes_the_copy_search_prompt() {
     assert_eq!(state.mode, ClientShellMode::Copy);
     assert!(state.copy_mode.as_ref().unwrap().search_prompt.is_none());
 }
+
+#[test]
+fn ctrl_v_block_selection_copies_the_rectangle_between_its_corners() {
+    let mut state = vim_copy_mode_state(9);
+    for _ in 0..3 {
+        press(&mut state, KeyCode::Char('l'), KeyModifiers::empty());
+    }
+    let start = state.copy_mode.as_ref().unwrap().cursor;
+    press(&mut state, KeyCode::Char('v'), KeyModifiers::CONTROL);
+    for key in ['k', 'k', 'h'] {
+        press(&mut state, KeyCode::Char(key), KeyModifiers::empty());
+    }
+    assert!(matches!(
+        state.copy_mode.as_ref().unwrap().selection,
+        Some(ClientCopySelection::Block { anchor }) if anchor == start
+    ));
+    let selection = state.selection.as_ref().unwrap();
+    assert!(selection.is_block());
+    let corners = (
+        (start.row - 2, start.col - 1),
+        (start.row, start.col),
+    );
+    assert_eq!(selection.ordered_cells(), corners);
+
+    let copy = press(&mut state, KeyCode::Char('y'), KeyModifiers::empty());
+    assert!(copy.actions.iter().any(|action| matches!(
+        action,
+        ClientShellAction::Endpoint { request, .. }
+            if matches!(&request.method, crate::api::schema::Method::PaneSelectionRead(params)
+                if params.block
+                    && (params.anchor.row, params.anchor.col) == corners.0
+                    && (params.cursor.row, params.cursor.col) == corners.1)
+    )));
+}
+
+#[test]
+fn ctrl_v_turns_a_character_selection_into_a_block_from_the_same_anchor() {
+    let mut state = vim_copy_mode_state(9);
+    let start = state.copy_mode.as_ref().unwrap().cursor;
+    press(&mut state, KeyCode::Char('v'), KeyModifiers::empty());
+    press(&mut state, KeyCode::Char('k'), KeyModifiers::empty());
+    press(&mut state, KeyCode::Char('v'), KeyModifiers::CONTROL);
+    assert!(matches!(
+        state.copy_mode.as_ref().unwrap().selection,
+        Some(ClientCopySelection::Block { anchor }) if anchor == start
+    ));
+    // A plain v afterwards still starts a fresh character selection.
+    press(&mut state, KeyCode::Char('v'), KeyModifiers::empty());
+    assert!(!state.selection.as_ref().unwrap().is_block());
+}

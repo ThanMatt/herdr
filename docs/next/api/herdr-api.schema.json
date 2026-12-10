@@ -3176,6 +3176,10 @@
             "anchor": {
               "$ref": "#/schemas/request/$defs/PaneTextPoint"
             },
+            "block": {
+              "description": "Read the rectangle with `anchor` and `cursor` as opposite corners\n(vim visual-block), one line per row with trailing blanks trimmed.",
+              "type": "boolean"
+            },
             "content_revision": {
               "format": "uint64",
               "minimum": 0,

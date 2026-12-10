@@ -41,6 +41,9 @@ pub struct Selection<P = PaneId> {
     cursor: (u32, u16),
     /// Selection phase.
     phase: Phase,
+    /// Rectangular (vim visual-block) selection: the same column span on
+    /// every row between the anchor and the cursor.
+    block: bool,
 }
 
 impl<P> Selection<P> {
@@ -53,6 +56,7 @@ impl<P> Selection<P> {
             anchor,
             cursor: anchor,
             phase: Phase::Anchored,
+            block: false,
         }
     }
 
@@ -62,6 +66,7 @@ impl<P> Selection<P> {
             anchor,
             cursor: anchor,
             phase: Phase::Anchored,
+            block: false,
         }
     }
 
@@ -71,7 +76,23 @@ impl<P> Selection<P> {
             anchor,
             cursor,
             phase: Phase::Dragging,
+            block: false,
         }
+    }
+
+    pub(crate) fn absolute_block(pane_id: P, anchor: (u32, u16), cursor: (u32, u16)) -> Self {
+        Self {
+            pane_id,
+            anchor,
+            cursor,
+            phase: Phase::Dragging,
+            block: true,
+        }
+    }
+
+    /// Whether this is a rectangular (visual-block) selection.
+    pub(crate) fn is_block(&self) -> bool {
+        self.block
     }
 
     pub(crate) fn line_range(pane_id: P, anchor_row: u32, cursor_row: u32, end_col: u16) -> Self {
@@ -85,6 +106,7 @@ impl<P> Selection<P> {
             anchor: (anchor_row, anchor_col),
             cursor: (cursor_row, cursor_col),
             phase: Phase::Dragging,
+            block: false,
         }
     }
 
@@ -174,9 +196,13 @@ impl<P> Selection<P> {
     }
 
     /// Returns (start, end) in reading order (top-left to bottom-right).
+    /// A block selection returns its top-left and bottom-right corners.
     fn ordered(&self) -> ((u32, u16), (u32, u16)) {
         let (ar, ac) = self.anchor;
         let (cr, cc) = self.cursor;
+        if self.block {
+            return ((ar.min(cr), ac.min(cc)), (ar.max(cr), ac.max(cc)));
+        }
         if ar < cr || (ar == cr && ac <= cc) {
             ((ar, ac), (cr, cc))
         } else {
@@ -212,10 +238,10 @@ impl<P> Selection<P> {
                 )
             }
         };
-        if start_row == end_row {
+        if self.block || start_row == end_row {
             rects[0] = rect(
                 start_row,
-                start_row.saturating_add(1),
+                end_row.saturating_add(1),
                 start_col,
                 end_col.saturating_add(1),
             );
@@ -247,7 +273,7 @@ impl<P> Selection<P> {
         if row < sr || row > er {
             return false;
         }
-        if sr == er {
+        if self.block || sr == er {
             col >= sc && col <= ec
         } else if row == sr {
             col >= sc

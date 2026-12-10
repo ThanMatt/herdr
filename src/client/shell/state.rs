@@ -808,6 +808,10 @@ pub(super) enum ClientCopySelection {
     Linewise {
         anchor_row: u32,
     },
+    /// Vim visual-block (ctrl+v): the rectangle between the anchor and the cursor.
+    Block {
+        anchor: crate::api::schema::PaneTextPoint,
+    },
 }
 
 /// Where vim `H`/`M`/`L` put the copy cursor.
