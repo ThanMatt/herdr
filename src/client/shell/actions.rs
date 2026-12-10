@@ -154,6 +154,7 @@ impl ClientShellState {
                     self.reveal_mobile_workspace = false;
                     self.mode = ClientShellMode::Navigate;
                     self.navigate_workspace_id = self.focused_navigation_target();
+                    self.navigate_agent = None;
                     self.reveal_navigation_workspace = true;
                     outcome.repaint = true;
                     return;

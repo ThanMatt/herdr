@@ -1682,3 +1682,171 @@ fn semantic_notifications_use_client_policy_and_stable_navigation_targets() {
     assert!(state.visible_notification.is_none());
     assert_eq!(state.pending_notifications.len(), 1);
 }
+
+fn navigate_agents_snapshot() -> ClientShellSnapshot {
+    let mut projected = snapshot();
+    let mut pane = projected.panes[0].clone();
+    pane.focused = false;
+    for (index, pane_id) in ["pane_2", "pane_3"].into_iter().enumerate() {
+        let mut extra = pane.clone();
+        extra.pane_id = pane_id.into();
+        projected.panes.push(extra);
+        let _ = index;
+    }
+    projected.agents = ["pane_1", "pane_2", "pane_3"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, pane_id)| ClientShellAgent {
+            pane_id: pane_id.into(),
+            workspace_id: "ws_1".into(),
+            tab_id: "tab_1".into(),
+            name: Some(format!("agent{}", index + 1)),
+            display_agent: None,
+            agent: Some("pi".into()),
+            title: None,
+            terminal_title: None,
+            terminal_title_stripped: None,
+            agent_status: AgentStatus::Idle,
+            state_change_seq: index as u64 + 1,
+            state_labels: Vec::new(),
+            tokens: Vec::new(),
+            focused: index == 0,
+        })
+        .collect();
+    projected
+}
+
+/// The user's navigate keys: j/k beside the arrows for the selection.
+fn navigate_agents_state() -> ClientShellState {
+    let config: Config = toml::from_str(
+        "[keys]\nnavigate_workspace_up = [\"up\", \"k\"]\nnavigate_workspace_down = [\"down\", \"j\"]\nnavigate_pane_up = \"ctrl+k\"\nnavigate_pane_down = \"ctrl+j\"\n",
+    )
+    .unwrap();
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
+    state.set_snapshot(Box::new(navigate_agents_snapshot()));
+    state.set_pane_surface(surface());
+    state.compose(106, 30).expect("agent sidebar");
+    let mut enter = ClientShellInput::default();
+    state.record_binding(
+        crate::input::KeybindMatch::Action(crate::input::KeybindAction::WorkspacePicker),
+        &mut enter,
+    );
+    assert_eq!(state.mode, ClientShellMode::Navigate);
+    state
+}
+
+fn navigate_press(state: &mut ClientShellState, code: KeyCode) -> ClientShellInput {
+    state.handle_raw_events(vec![RawInputEvent::Key(crate::input::TerminalKey::new(
+        code,
+        KeyModifiers::empty(),
+    ))])
+}
+
+fn selected_agent(state: &ClientShellState) -> Option<&str> {
+    state
+        .navigate_agent
+        .as_ref()
+        .map(|target| target.pane_id.as_str())
+}
+
+#[test]
+fn navigate_tab_moves_between_spaces_and_agents_and_enter_focuses_the_agent() {
+    let mut state = navigate_agents_state();
+    assert_eq!(selected_agent(&state), None);
+
+    // Tab starts on the focused agent.
+    let tab = navigate_press(&mut state, KeyCode::Tab);
+    assert!(tab.actions.is_empty(), "entering the agents list sends nothing");
+    assert_eq!(selected_agent(&state), Some("pane_1"));
+
+    navigate_press(&mut state, KeyCode::Char('j'));
+    assert_eq!(selected_agent(&state), Some("pane_2"));
+    navigate_press(&mut state, KeyCode::Down);
+    assert_eq!(selected_agent(&state), Some("pane_3"));
+    navigate_press(&mut state, KeyCode::Char('j'));
+    assert_eq!(selected_agent(&state), Some("pane_1"), "wraps like the workspace list");
+    navigate_press(&mut state, KeyCode::Char('k'));
+    assert_eq!(selected_agent(&state), Some("pane_3"));
+    navigate_press(&mut state, KeyCode::Up);
+    assert_eq!(selected_agent(&state), Some("pane_2"));
+    assert_eq!(state.mode, ClientShellMode::Navigate);
+
+    // Tab again returns to the workspace list with its selection intact.
+    let workspace = state.navigate_workspace_id.clone();
+    navigate_press(&mut state, KeyCode::Tab);
+    assert_eq!(selected_agent(&state), None);
+    assert_eq!(state.navigate_workspace_id, workspace);
+    assert_eq!(state.mode, ClientShellMode::Navigate);
+
+    // Back in agents, Enter focuses the selected agent's pane and leaves navigate.
+    navigate_press(&mut state, KeyCode::BackTab);
+    navigate_press(&mut state, KeyCode::Char('j'));
+    let enter = navigate_press(&mut state, KeyCode::Enter);
+    assert!(matches!(
+        &enter.actions[..],
+        [ClientShellAction::Endpoint { request, .. }]
+            if matches!(
+                &request.method,
+                crate::api::schema::Method::PaneFocus(target) if target.pane_id == "pane_2"
+            )
+    ));
+    assert_eq!(state.mode, ClientShellMode::Terminal);
+    assert_eq!(selected_agent(&state), None);
+}
+
+#[test]
+fn navigate_agents_section_is_highlighted_and_named_in_the_mode_bar() {
+    let mut state = navigate_agents_state();
+    let frame = state.compose(106, 30).expect("navigate frame");
+    let bar = frame_rows(&frame).pop().unwrap();
+    assert!(bar.contains("workspace") && bar.contains("tab agents"), "{bar}");
+
+    navigate_press(&mut state, KeyCode::Tab);
+    navigate_press(&mut state, KeyCode::Char('j'));
+    let frame = state.compose(106, 30).expect("navigate agents frame");
+    let bar = frame_rows(&frame).pop().unwrap();
+    assert!(bar.contains("agent") && bar.contains("tab spaces"), "{bar}");
+
+    let buffer = frame.to_ratatui_buffer().unwrap();
+    let selection = super::super::sidebar::workspace_selection_background(&state.config.palette);
+    let row = |pane: &str| {
+        state
+            .hits
+            .agents
+            .iter()
+            .find(|(_, pane_id)| pane_id == pane)
+            .map(|(rect, _)| *rect)
+            .unwrap()
+    };
+    let bg = |rect: Rect| buffer.cell((rect.x, rect.y)).unwrap().bg;
+    assert_eq!(bg(row("pane_2")), selection);
+    assert_ne!(bg(row("pane_3")), selection);
+    // Only the agent list shows a cursor while it has the selection.
+    for hit in &state.hits.workspaces {
+        assert_ne!(bg(hit.rect), selection);
+    }
+}
+
+#[test]
+fn navigate_tab_still_cycles_panes_when_the_agent_list_is_hidden() {
+    let mut state = navigate_agents_state();
+    state.sidebar_collapsed = true;
+    state.compose(106, 30).expect("collapsed sidebar");
+    navigate_press(&mut state, KeyCode::Tab);
+    assert_eq!(selected_agent(&state), None);
+}
+
+#[test]
+fn reentering_navigate_starts_in_the_workspace_list() {
+    let mut state = navigate_agents_state();
+    navigate_press(&mut state, KeyCode::Tab);
+    assert!(selected_agent(&state).is_some());
+    navigate_press(&mut state, KeyCode::Esc);
+    assert_eq!(state.mode, ClientShellMode::Terminal);
+    let mut enter = ClientShellInput::default();
+    state.record_binding(
+        crate::input::KeybindMatch::Action(crate::input::KeybindAction::WorkspacePicker),
+        &mut enter,
+    );
+    assert_eq!(selected_agent(&state), None);
+}

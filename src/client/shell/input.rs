@@ -764,6 +764,27 @@ impl ClientShellState {
             return;
         }
 
+        if self.navigate_agent.is_some() {
+            let navigate = &self.config.keybinds.keybinds.navigate;
+            let delta = if navigate.workspace_up.matches_direct_key(key) {
+                Some(-1)
+            } else if navigate.workspace_down.matches_direct_key(key) {
+                Some(1)
+            } else {
+                None
+            };
+            if let Some(delta) = delta {
+                self.move_navigate_agent(delta);
+                outcome.repaint = true;
+                return;
+            }
+            let (code, modifiers) = crate::config::normalize_key_combo((key.code, key.modifiers));
+            if code == KeyCode::Enter && modifiers.is_empty() {
+                self.accept_navigate_agent(outcome);
+                return;
+            }
+        }
+
         if self
             .config
             .keybinds
@@ -836,6 +857,10 @@ impl ClientShellState {
 
         if modifiers.is_empty() {
             match code {
+                KeyCode::Tab | KeyCode::BackTab if self.toggle_navigate_section() => {
+                    outcome.repaint = true;
+                    return;
+                }
                 KeyCode::Tab => {
                     self.record_navigate_binding(
                         KeybindMatch::Action(KeybindAction::CyclePaneNext),
@@ -938,6 +963,7 @@ impl ClientShellState {
     fn cancel_navigate(&mut self, outcome: &mut ClientShellInput) {
         self.mode = self.copy_or_terminal_mode();
         self.navigate_workspace_id = None;
+        self.navigate_agent = None;
         outcome.repaint = true;
     }
 

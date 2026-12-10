@@ -50,6 +50,7 @@ pub(super) fn render_expanded(
     active_endpoint_id: &ClientEndpointId,
     config: &ClientShellConfig,
     agent_scroll: &mut usize,
+    selected: Option<&NavigateAgentTarget>,
     hits: &mut ShellHitMap,
 ) {
     if !super::agent_sidebar::render_agent_panel_header(
@@ -73,6 +74,11 @@ pub(super) fn render_expanded(
         |row| row.agent.rows.len(),
         |buffer, rect, row, hits| {
             super::agent_sidebar::render_agent_row(buffer, rect, &row.agent, config);
+            if selected.is_some_and(|target| {
+                target.endpoint_id == row.endpoint_id && target.pane_id == row.agent.pane_id
+            }) {
+                super::agent_sidebar::render_agent_selection(buffer, rect, config);
+            }
             if row.stale {
                 buffer.set_style(
                     rect,
@@ -122,14 +128,14 @@ impl ClientShellState {
     }
 }
 
-struct EndpointAgentRow {
-    endpoint_id: ClientEndpointId,
+pub(super) struct EndpointAgentRow {
+    pub(super) endpoint_id: ClientEndpointId,
     machine_label: String,
-    stale: bool,
-    agent: super::agent_sidebar::AgentRow,
+    pub(super) stale: bool,
+    pub(super) agent: super::agent_sidebar::AgentRow,
 }
 
-fn agent_rows(
+pub(super) fn agent_rows(
     endpoints: &[ClientShellEndpoint],
     active_endpoint_id: &ClientEndpointId,
     config: &ClientShellConfig,

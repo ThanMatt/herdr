@@ -40,6 +40,8 @@ impl ClientShellState {
                 .navigate_workspace_id
                 .as_ref()
                 .is_some_and(|target| self.navigation_target_valid(target));
+        let navigating_agents =
+            self.mode == ClientShellMode::Navigate && self.navigate_agent.is_some();
         let pending_workspace_highlight =
             self.pending_workspace_highlight.as_ref().filter(|pending| {
                 self.mode != ClientShellMode::Navigate
@@ -72,8 +74,9 @@ impl ClientShellState {
             selected_workspace_id: self
                 .navigate_workspace_id
                 .as_ref()
-                .filter(|_| valid_navigation_target)
+                .filter(|_| valid_navigation_target && !navigating_agents)
                 .or_else(|| pending_workspace_highlight.map(|pending| &pending.target)),
+            selected_agent: self.navigate_agent.as_ref().filter(|_| navigating_agents),
             reveal_navigation_workspace: &mut self.reveal_navigation_workspace,
             dragged_workspace_id: None,
             workspace_drop_indicator_row: None,
@@ -130,6 +133,7 @@ impl ClientShellState {
             Rect::new(0, 0, cols, rows),
             self.mode,
             None,
+            false,
             self.endpoint_error.as_deref(),
             false,
             &self.config.keybinds,
@@ -164,6 +168,8 @@ impl ClientShellState {
                 .navigate_workspace_id
                 .as_ref()
                 .is_some_and(|target| self.navigation_target_valid(target));
+        let navigating_agents =
+            self.mode == ClientShellMode::Navigate && self.navigate_agent.is_some();
         let pending_workspace_highlight =
             self.pending_workspace_highlight.as_ref().filter(|pending| {
                 self.mode != ClientShellMode::Navigate
@@ -228,8 +234,9 @@ impl ClientShellState {
                 selected_workspace_id: self
                     .navigate_workspace_id
                     .as_ref()
-                    .filter(|_| valid_navigation_target)
+                    .filter(|_| valid_navigation_target && !navigating_agents)
                     .or_else(|| pending_workspace_highlight.map(|pending| &pending.target)),
+                selected_agent: self.navigate_agent.as_ref().filter(|_| navigating_agents),
                 reveal_navigation_workspace: &mut self.reveal_navigation_workspace,
                 dragged_workspace_id,
                 workspace_drop_indicator_row,
@@ -326,6 +333,7 @@ impl ClientShellState {
                 mode_bar_area,
                 self.mode,
                 self.copy_mode.as_ref(),
+                self.navigate_agent.is_some(),
                 self.endpoint_error.as_deref(),
                 snapshot.update_available.is_some(),
                 &self.config.keybinds,

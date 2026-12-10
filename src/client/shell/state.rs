@@ -920,6 +920,9 @@ pub(crate) struct ClientShellState {
     pub(super) collapsed_endpoints: HashSet<ClientEndpointId>,
     pub(super) mode: ClientShellMode,
     pub(super) navigate_workspace_id: Option<WorkspaceNavigationTarget>,
+    /// Navigate mode's agents section: Tab moves the selection here from the
+    /// workspace list, and back again. `None` means the workspace list.
+    pub(super) navigate_agent: Option<NavigateAgentTarget>,
     pub(super) pending_workspace_highlight: Option<PendingWorkspaceHighlight>,
     pub(super) reveal_navigation_workspace: bool,
     pub(super) overlay: Option<ClientShellOverlay>,
@@ -1094,6 +1097,7 @@ impl ClientShellState {
             collapsed_endpoints: HashSet::new(),
             mode: ClientShellMode::Terminal,
             navigate_workspace_id: None,
+            navigate_agent: None,
             pending_workspace_highlight: None,
             reveal_navigation_workspace: false,
             overlay,

@@ -55,6 +55,7 @@ pub(super) fn render_agent_panel(
     snapshot: &ClientShellSnapshot,
     config: &ClientShellConfig,
     agent_scroll: &mut usize,
+    selected_pane_id: Option<&str>,
     hits: &mut ShellHitMap,
 ) {
     if !render_agent_panel_header(
@@ -83,6 +84,9 @@ pub(super) fn render_agent_panel(
         |buffer, rect, row, hits| {
             hits.agents.push((rect, row.pane_id.clone()));
             render_agent_row(buffer, rect, row, config);
+            if selected_pane_id == Some(row.pane_id.as_str()) {
+                render_agent_selection(buffer, rect, config);
+            }
         },
     );
 }
@@ -371,6 +375,16 @@ pub(super) fn render_agent_row(
             buffer,
         );
     }
+}
+
+/// The navigate-mode cursor on an agent row, in the workspace list's selection color.
+pub(super) fn render_agent_selection(buffer: &mut Buffer, rect: Rect, config: &ClientShellConfig) {
+    buffer.set_style(
+        rect,
+        Style::default().bg(super::sidebar::workspace_selection_background(
+            &config.palette,
+        )),
+    );
 }
 
 fn put_text(buffer: &mut Buffer, x: u16, y: u16, width: u16, text: &str, style: Style) {

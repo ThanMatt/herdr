@@ -33,6 +33,7 @@ pub(super) fn render_mode_bar(
     pane_area: Rect,
     mode: ClientShellMode,
     copy_mode: Option<&ClientCopyModeState>,
+    navigating_agents: bool,
     endpoint_error: Option<&str>,
     update_available: bool,
     keybinds: &LiveKeybindConfig,
@@ -102,9 +103,25 @@ pub(super) fn render_mode_bar(
                     (" NAVIGATE ".to_owned(), mode_style),
                     (" esc back  ".to_owned(), base),
                     ("↑/↓".to_owned(), key),
-                    (" workspace  ".to_owned(), base),
+                    (
+                        if navigating_agents {
+                            " agent  "
+                        } else {
+                            " workspace  "
+                        }
+                        .to_owned(),
+                        base,
+                    ),
                     ("tab".to_owned(), key),
-                    (" pane  ".to_owned(), base),
+                    (
+                        if navigating_agents {
+                            " spaces  "
+                        } else {
+                            " agents  "
+                        }
+                        .to_owned(),
+                        base,
+                    ),
                     (prefix_rhs(&keybinds.keybinds.help), key),
                     (" keybinds".to_owned(), base),
                 ]);
@@ -260,6 +277,8 @@ pub(super) struct ShellRenderState<'a> {
     pub(super) sidebar_section_split: f32,
     pub(super) tab_drag_insert_index: Option<usize>,
     pub(super) selected_workspace_id: Option<&'a WorkspaceNavigationTarget>,
+    /// Navigate mode's agents-section selection, highlighted in the agent list.
+    pub(super) selected_agent: Option<&'a NavigateAgentTarget>,
     pub(super) reveal_navigation_workspace: &'a mut bool,
     pub(super) dragged_workspace_id: Option<&'a str>,
     pub(super) workspace_drop_indicator_row: Option<u16>,

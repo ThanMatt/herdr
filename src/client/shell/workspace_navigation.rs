@@ -201,3 +201,163 @@ impl ClientShellState {
         outcome.repaint = true;
     }
 }
+
+/// The agent selected in navigate mode's agents section.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct NavigateAgentTarget {
+    pub(super) endpoint_id: ClientEndpointId,
+    pub(super) pane_id: String,
+}
+
+/// One displayed agent row, in sidebar order.
+struct NavigateAgentRow {
+    target: NavigateAgentTarget,
+    height: u16,
+    /// Rows from a stale machine are shown dimmed and cannot be focused.
+    selectable: bool,
+}
+
+impl ClientShellState {
+    /// The agent rows exactly as the expanded sidebar draws them, so keyboard
+    /// order always matches the screen.
+    fn navigate_agent_rows(&self) -> Vec<NavigateAgentRow> {
+        let height = |rows: usize| rows.max(1).min(u16::MAX as usize) as u16;
+        if self.multi_endpoint_active() {
+            super::endpoint_agents::agent_rows(
+                &self.endpoints,
+                &self.active_endpoint_id,
+                &self.config,
+            )
+            .into_iter()
+            .map(|row| NavigateAgentRow {
+                height: height(row.agent.rows.len()),
+                selectable: !row.stale,
+                target: NavigateAgentTarget {
+                    endpoint_id: row.endpoint_id,
+                    pane_id: row.agent.pane_id,
+                },
+            })
+            .collect()
+        } else {
+            let Some(snapshot) = self.snapshot.as_deref() else {
+                return Vec::new();
+            };
+            super::agent_sidebar::agent_rows(snapshot, &self.config, None)
+                .into_iter()
+                .map(|row| NavigateAgentRow {
+                    height: height(row.rows.len()),
+                    selectable: true,
+                    target: NavigateAgentTarget {
+                        endpoint_id: self.active_endpoint_id.clone(),
+                        pane_id: row.pane_id,
+                    },
+                })
+                .collect()
+        }
+    }
+
+    /// Tab in navigate mode: switch between the workspace list and the agents
+    /// list. Returns false when the agents list is not on screen (collapsed
+    /// sidebar, mobile layout) or empty, so Tab keeps its pane-cycling role.
+    pub(super) fn toggle_navigate_section(&mut self) -> bool {
+        if self.navigate_agent.take().is_some() {
+            self.reveal_navigation_workspace = true;
+            return true;
+        }
+        if self.mobile_layout_active() || self.hits.agent_body.is_empty() {
+            return false;
+        }
+        let rows = self.navigate_agent_rows();
+        let focused = self
+            .snapshot
+            .as_deref()
+            .and_then(|snapshot| snapshot.focused_pane_id.as_deref());
+        let start = rows
+            .iter()
+            .position(|row| {
+                row.selectable
+                    && row.target.endpoint_id == self.active_endpoint_id
+                    && Some(row.target.pane_id.as_str()) == focused
+            })
+            .or_else(|| rows.iter().position(|row| row.selectable));
+        let Some(start) = start else {
+            return false;
+        };
+        self.select_navigate_agent(&rows, start);
+        true
+    }
+
+    /// Move the agent selection, wrapping like the workspace list does.
+    pub(super) fn move_navigate_agent(&mut self, delta: isize) {
+        let rows = self.navigate_agent_rows();
+        let selectable = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.selectable)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        if selectable.is_empty() {
+            return;
+        }
+        let current = self.navigate_agent.as_ref().and_then(|selected| {
+            selectable
+                .iter()
+                .position(|index| &rows[*index].target == selected)
+        });
+        let next = match current {
+            Some(current) => {
+                (current as isize + delta).rem_euclid(selectable.len() as isize) as usize
+            }
+            None if delta < 0 => selectable.len() - 1,
+            None => 0,
+        };
+        self.select_navigate_agent(&rows, selectable[next]);
+    }
+
+    fn select_navigate_agent(&mut self, rows: &[NavigateAgentRow], index: usize) {
+        let heights = rows.iter().map(|row| row.height).collect::<Vec<_>>();
+        let mut gaps = vec![self.config.agents.row_gap; rows.len()];
+        if let Some(last) = gaps.last_mut() {
+            *last = 0;
+        }
+        let body_height = self.hits.agent_body.height;
+        if body_height > 0 {
+            self.agent_scroll = super::scroll::list_scroll_start_to_reveal(
+                &heights,
+                &gaps,
+                body_height,
+                self.agent_scroll,
+                index,
+            );
+        }
+        self.navigate_agent = Some(rows[index].target.clone());
+    }
+
+    /// Enter on an agent focuses its pane (switching machine if needed) and
+    /// leaves navigate mode, like clicking the agent row.
+    pub(super) fn accept_navigate_agent(&mut self, outcome: &mut ClientShellInput) {
+        let Some(target) = self.navigate_agent.clone() else {
+            return;
+        };
+        let still_listed = self
+            .navigate_agent_rows()
+            .iter()
+            .any(|row| row.selectable && row.target == target);
+        if !still_listed {
+            self.navigate_agent = None;
+            self.receive_endpoint_unavailable("Agent is no longer available".into());
+            outcome.repaint = true;
+            return;
+        }
+        if self.focus_or_activate(
+            target.endpoint_id,
+            ClientEndpointFocusTarget::Pane(target.pane_id),
+            outcome,
+        ) {
+            self.mode = ClientShellMode::Terminal;
+            self.navigate_workspace_id = None;
+            self.navigate_agent = None;
+        }
+        outcome.repaint = true;
+    }
+}

@@ -2839,3 +2839,54 @@ fn navigator_foreign_workspace_heading_keeps_the_workspace_target() {
         }] if activated == &endpoint_id && workspace_id == "ws_1"
     ));
 }
+
+#[test]
+fn navigate_agents_section_spans_machines_and_reveals_the_selection() {
+    let (mut state, remote) = state_with_scrollable_agents();
+    let mut enter = ClientShellInput::default();
+    state.record_binding(
+        crate::input::KeybindMatch::Action(crate::input::KeybindAction::WorkspacePicker),
+        &mut enter,
+    );
+    assert_eq!(state.mode, ClientShellMode::Navigate);
+    let visible = |state: &ClientShellState, endpoint: &ClientEndpointId, pane: &str| {
+        state
+            .hits
+            .endpoint_agents
+            .iter()
+            .any(|(_, hit_endpoint, hit_pane)| hit_endpoint == endpoint && hit_pane == pane)
+    };
+    let press = |state: &mut ClientShellState, code: KeyCode| {
+        state.handle_raw_events(vec![RawInputEvent::Key(crate::input::TerminalKey::new(
+            code,
+            KeyModifiers::empty(),
+        ))])
+    };
+    // The fixture scrolls the list past the focused local agent.
+    assert!(!visible(&state, &ClientEndpointId::Local, "pane_1"));
+
+    press(&mut state, KeyCode::Tab);
+    let selected = state.navigate_agent.clone().expect("agents section");
+    assert_eq!(selected.endpoint_id, ClientEndpointId::Local);
+    assert_eq!(selected.pane_id, "pane_1");
+    state.compose(100, 28).unwrap();
+    assert!(visible(&state, &ClientEndpointId::Local, "pane_1"), "Tab reveals the selection");
+
+    // Up from the first row wraps to the last row, on the other machine.
+    press(&mut state, KeyCode::Up);
+    let selected = state.navigate_agent.clone().expect("agents section");
+    assert_eq!(selected.endpoint_id, remote);
+    assert_eq!(selected.pane_id, "pane_8");
+    let frame = state.compose(100, 28).unwrap();
+    assert!(visible(&state, &remote, "pane_8"), "moving reveals the selection");
+
+    let buffer = frame.to_ratatui_buffer().unwrap();
+    let selection = super::super::sidebar::workspace_selection_background(&state.config.palette);
+    let (rect, _, _) = state
+        .hits
+        .endpoint_agents
+        .iter()
+        .find(|(_, endpoint, pane)| endpoint == &remote && pane == "pane_8")
+        .unwrap();
+    assert_eq!(buffer.cell((rect.x, rect.y)).unwrap().bg, selection);
+}
