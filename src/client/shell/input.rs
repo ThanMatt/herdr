@@ -722,6 +722,11 @@ impl ClientShellState {
                 None
             }
             ClientShellMode::Copy => {
+                if let Some(binding) = self.copy_mode_pane_focus_binding(key) {
+                    // Leaving keeps this pane's copy mode; focusing it again resumes it.
+                    self.record_binding(binding, outcome);
+                    return None;
+                }
                 if self
                     .copy_mode
                     .as_ref()
@@ -739,6 +744,35 @@ impl ClientShellState {
                 None
             }
         }
+    }
+
+    /// A direct (non-prefix) pane-focus binding pressed in copy mode, such as
+    /// ctrl+h/j/k/l. Copy mode otherwise keeps direct keys for itself; these
+    /// pass through unless the search prompt or a pending f/t wants the key.
+    fn copy_mode_pane_focus_binding(
+        &self,
+        key: &crate::input::TerminalKey,
+    ) -> Option<crate::input::KeybindMatch> {
+        use crate::input::{KeybindAction, KeybindMatch};
+
+        if self.copy_mode.as_ref().is_some_and(|copy_mode| {
+            copy_mode.search_prompt.is_some() || copy_mode.find_pending.is_some()
+        }) {
+            return None;
+        }
+        crate::input::resolve_direct_binding(&self.config.keybinds.keybinds, key).filter(
+            |binding| {
+                matches!(
+                    binding,
+                    KeybindMatch::Action(
+                        KeybindAction::FocusPaneLeft
+                            | KeybindAction::FocusPaneDown
+                            | KeybindAction::FocusPaneUp
+                            | KeybindAction::FocusPaneRight
+                    )
+                )
+            },
+        )
     }
 
     pub(super) fn copy_or_terminal_mode(&self) -> ClientShellMode {

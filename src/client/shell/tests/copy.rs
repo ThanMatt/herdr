@@ -2529,3 +2529,92 @@ fn ctrl_v_turns_a_character_selection_into_a_block_from_the_same_anchor() {
     press(&mut state, KeyCode::Char('v'), KeyModifiers::empty());
     assert!(!state.selection.as_ref().unwrap().is_block());
 }
+
+/// Copy mode in pane_1 with the direct ctrl+h/ctrl+l pane-focus bindings.
+fn copy_mode_state_with_direct_focus_keys() -> ClientShellState {
+    let config: Config = toml::from_str(
+        "[keys]\nfocus_pane_left = \"ctrl+h\"\nfocus_pane_right = \"ctrl+l\"\n",
+    )
+    .unwrap();
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
+    state.set_snapshot(Box::new(snapshot()));
+    let mut pane_surface = surface();
+    pane_surface.panes[0].scroll = Some(crate::protocol::PaneSurfaceScrollMetrics {
+        offset_from_bottom: 0,
+        max_offset_from_bottom: 10,
+        viewport_rows: 2,
+    });
+    state.set_pane_surface(pane_surface);
+    state.compose(106, 20).expect("composed frame");
+    let mut enter = ClientShellInput::default();
+    state.record_binding(
+        crate::input::KeybindMatch::Action(crate::input::KeybindAction::CopyMode),
+        &mut enter,
+    );
+    assert_eq!(state.mode, ClientShellMode::Copy);
+    state
+}
+
+fn requests_focus(input: &ClientShellInput, direction: crate::api::schema::PaneDirection) -> bool {
+    input.actions.iter().any(|action| {
+        matches!(
+            action,
+            ClientShellAction::Endpoint { request, .. }
+                if matches!(&request.method, crate::api::schema::Method::PaneFocusDirection(params)
+                    if params.direction == direction)
+        )
+    })
+}
+
+#[test]
+fn direct_pane_focus_keys_leave_copy_mode_parked_and_resume_it_on_return() {
+    let mut state = copy_mode_state_with_direct_focus_keys();
+    press(&mut state, KeyCode::Char('v'), KeyModifiers::empty());
+
+    let right = press(&mut state, KeyCode::Char('l'), KeyModifiers::CONTROL);
+    assert!(requests_focus(&right, crate::api::schema::PaneDirection::Right));
+    let mut moved = snapshot();
+    moved.focused_pane_id = Some("pane_2".into());
+    moved.panes[0].focused = false;
+    moved.panes.push(ClientShellPane {
+        pane_id: "pane_2".into(),
+        workspace_id: "ws_1".into(),
+        tab_id: "tab_1".into(),
+        label: None,
+        cwd: Some("/repo".into()),
+        foreground_cwd: Some("/repo".into()),
+        focused: true,
+        right_click_passthrough: false,
+    });
+    state.set_snapshot(Box::new(moved.clone()));
+    assert_eq!(state.mode, ClientShellMode::Terminal);
+    assert!(state.copy_mode.as_ref().is_some_and(
+        |copy_mode| copy_mode.pane_id == "pane_1" && copy_mode.selection.is_some()
+    ));
+
+    // In the terminal pane the same key is the ordinary direct binding.
+    let left = press(&mut state, KeyCode::Char('h'), KeyModifiers::CONTROL);
+    assert!(requests_focus(&left, crate::api::schema::PaneDirection::Left));
+    moved.focused_pane_id = Some("pane_1".into());
+    moved.panes[0].focused = true;
+    moved.panes[1].focused = false;
+    state.set_snapshot(Box::new(moved));
+    assert_eq!(state.mode, ClientShellMode::Copy);
+    assert!(state
+        .copy_mode
+        .as_ref()
+        .is_some_and(|copy_mode| copy_mode.selection.is_some()));
+}
+
+#[test]
+fn pane_focus_keys_wait_while_copy_mode_wants_the_next_key() {
+    for opener in ['/', 'f'] {
+        let mut state = copy_mode_state_with_direct_focus_keys();
+        press(&mut state, KeyCode::Char(opener), KeyModifiers::empty());
+        let typed = press(&mut state, KeyCode::Char('h'), KeyModifiers::CONTROL);
+        assert!(
+            !requests_focus(&typed, crate::api::schema::PaneDirection::Left),
+            "{opener}"
+        );
+    }
+}
