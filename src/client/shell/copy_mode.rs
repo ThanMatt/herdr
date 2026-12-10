@@ -96,6 +96,8 @@ impl ClientShellState {
             search_current_global: None,
             search_generation: 0,
             copy_after_search: false,
+            find_pending: None,
+            last_find: None,
         });
         self.mode = ClientShellMode::Copy;
         true
@@ -106,7 +108,19 @@ impl ClientShellState {
         key: &crate::input::TerminalKey,
         outcome: &mut ClientShellInput,
     ) {
+        // Ctrl+[ is Esc everywhere in copy mode: the search prompt, a pending
+        // find, clearing a selection, and leaving.
+        let escape;
+        let key = if super::input::is_ctrl_bracket_key(key) {
+            escape = crate::input::TerminalKey::new(KeyCode::Esc, KeyModifiers::empty());
+            &escape
+        } else {
+            key
+        };
         if self.route_copy_search_prompt_key(key, outcome) {
+            return;
+        }
+        if self.route_copy_find_char_key(key, outcome) {
             return;
         }
         match key.code {
@@ -257,9 +271,120 @@ impl ClientShellState {
             '}' => {
                 self.request_copy_motion(crate::api::schema::PaneCopyMotion::NextParagraph, outcome)
             }
+            'f' => self.begin_copy_find(true, false),
+            'F' => self.begin_copy_find(false, false),
+            't' => self.begin_copy_find(true, true),
+            'T' => self.begin_copy_find(false, true),
+            ';' => self.repeat_copy_find(false, outcome),
+            ',' => self.repeat_copy_find(true, outcome),
+            'H' => self.move_copy_cursor_to_viewport(ClientCopyViewportRow::Top, outcome),
+            'M' => self.move_copy_cursor_to_viewport(ClientCopyViewportRow::Middle, outcome),
+            'L' => self.move_copy_cursor_to_viewport(ClientCopyViewportRow::Bottom, outcome),
             _ => return,
         }
         outcome.repaint = true;
+    }
+
+    /// The key after `f`/`F`/`t`/`T` names the character to find. Esc (or any
+    /// key that is not a character) cancels the motion without moving.
+    fn route_copy_find_char_key(
+        &mut self,
+        key: &crate::input::TerminalKey,
+        outcome: &mut ClientShellInput,
+    ) -> bool {
+        let Some(find) = self
+            .copy_mode
+            .as_mut()
+            .and_then(|copy_mode| copy_mode.find_pending.take())
+        else {
+            return false;
+        };
+        let target = (key.code != KeyCode::Esc)
+            .then(|| crate::copy_mode::copy_mode_command_char(key.clone()))
+            .flatten();
+        if let Some(ch) = target {
+            if let Some(copy_mode) = self.copy_mode.as_mut() {
+                copy_mode.last_find = Some((ch, find));
+            }
+            self.request_copy_find(ch, find, false, outcome);
+        }
+        outcome.repaint = true;
+        true
+    }
+
+    fn begin_copy_find(&mut self, forward: bool, till: bool) {
+        if let Some(copy_mode) = self.copy_mode.as_mut() {
+            copy_mode.find_pending = Some(ClientCopyFind { forward, till });
+        }
+    }
+
+    /// `;` repeats the last find; `,` runs it in the opposite direction. Neither
+    /// changes the remembered direction, as in vim.
+    fn repeat_copy_find(&mut self, reverse: bool, outcome: &mut ClientShellInput) {
+        let Some((ch, find)) = self
+            .copy_mode
+            .as_ref()
+            .and_then(|copy_mode| copy_mode.last_find)
+        else {
+            return;
+        };
+        let find = ClientCopyFind {
+            forward: find.forward != reverse,
+            ..find
+        };
+        self.request_copy_find(ch, find, true, outcome);
+    }
+
+    fn request_copy_find(
+        &mut self,
+        ch: char,
+        find: ClientCopyFind,
+        repeat: bool,
+        outcome: &mut ClientShellInput,
+    ) {
+        self.request_copy_motion(
+            crate::api::schema::PaneCopyMotion::FindChar {
+                ch,
+                forward: find.forward,
+                till: find.till,
+                repeat,
+            },
+            outcome,
+        );
+    }
+
+    /// Vim `H`/`M`/`L`: the top, middle or bottom visible row, on its first
+    /// non-blank character. The bottom stops above the row the mode bar covers,
+    /// the same row search results keep clear of.
+    fn move_copy_cursor_to_viewport(
+        &mut self,
+        position: ClientCopyViewportRow,
+        outcome: &mut ClientShellInput,
+    ) {
+        let height = self.copy_hit().map(|hit| hit.inner_rect.height);
+        let Some(copy_mode) = self.copy_mode.as_mut() else {
+            return;
+        };
+        let height = height.unwrap_or(copy_mode.geometry.1).max(1);
+        let visible = u32::from(height.saturating_sub(1).max(1));
+        let top = copy_mode
+            .max_offset_from_bottom
+            .saturating_sub(copy_mode.offset_from_bottom)
+            .min(u32::MAX as usize) as u32;
+        let last_row = copy_mode
+            .max_offset_from_bottom
+            .saturating_add(usize::from(height))
+            .saturating_sub(1)
+            .min(u32::MAX as usize) as u32;
+        let row = match position {
+            ClientCopyViewportRow::Top => top,
+            ClientCopyViewportRow::Middle => top.saturating_add((visible - 1) / 2),
+            ClientCopyViewportRow::Bottom => top.saturating_add(visible - 1),
+        };
+        copy_mode.cursor.row = row.min(last_row);
+        copy_mode.cursor.col = 0;
+        self.sync_copy_selection();
+        self.request_copy_motion(crate::api::schema::PaneCopyMotion::FirstNonBlank, outcome);
     }
 
     fn route_copy_search_prompt_key(

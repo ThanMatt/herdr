@@ -810,6 +810,21 @@ pub(super) enum ClientCopySelection {
     },
 }
 
+/// Where vim `H`/`M`/`L` put the copy cursor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ClientCopyViewportRow {
+    Top,
+    Middle,
+    Bottom,
+}
+
+/// A vim `f`/`F`/`t`/`T` motion, minus the character it searches for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ClientCopyFind {
+    pub(super) forward: bool,
+    pub(super) till: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ClientCopySearchPrompt {
     pub(super) direction: crate::api::schema::PaneCopySearchDirection,
@@ -854,6 +869,10 @@ pub(super) struct ClientCopyModeState {
     pub(super) search_current_global: Option<u64>,
     pub(super) search_generation: u64,
     pub(super) copy_after_search: bool,
+    /// `f`/`F`/`t`/`T` was pressed and the next key is the character to find.
+    pub(super) find_pending: Option<ClientCopyFind>,
+    /// The last completed find, repeated by `;` and reversed by `,`.
+    pub(super) last_find: Option<(char, ClientCopyFind)>,
 }
 
 pub(crate) struct ClientShellState {

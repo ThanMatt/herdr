@@ -297,6 +297,18 @@ mod tests {
             actual.remove("pane.link.resolve").as_deref(),
             Some("f5e4a3e01453ae7b188f127ce951c12c20e0bebcc17cc364eeb6d1a01fd5bf81")
         );
+        // Personal fork: `pane.copy_motion` gained the additive `find_char`
+        // motion (vim f/F/t/T). Older motions keep their wire form; a stock
+        // herdr endpoint just rejects `find_char`, leaving the cursor put.
+        let mut expected = expected;
+        assert_eq!(
+            expected.remove("pane.copy_motion").as_deref(),
+            Some("57e690b444d5dbb408ac3e0d40ff307f77d6e79dccd3c026cd19580e1bd78983")
+        );
+        assert_eq!(
+            actual.remove("pane.copy_motion").as_deref(),
+            Some("46beb85cba34f239eb758e53ee94175491f6317935e97da8ecee8ed9e2751e2f")
+        );
 
         assert_eq!(
             actual, expected,

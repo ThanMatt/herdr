@@ -268,6 +268,16 @@ pub enum PaneCopyMotion {
     NextBigWordEnd,
     PreviousParagraph,
     NextParagraph,
+    /// Vim `f`/`F`/`t`/`T`: the next (`forward`) or previous occurrence of `ch`
+    /// on the cursor's row, or the cell just before it when `till` is set.
+    /// `repeat` is set for `;`/`,` so a till motion skips a match that would
+    /// leave the cursor where it already is.
+    FindChar {
+        ch: char,
+        forward: bool,
+        till: bool,
+        repeat: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

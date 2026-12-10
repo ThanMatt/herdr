@@ -124,6 +124,8 @@ fn modal_paste_target_requires_a_focused_editable_client_field() {
         search_current_global: None,
         search_generation: 0,
         copy_after_search: false,
+        find_pending: None,
+        last_find: None,
     });
     state.mode = ClientShellMode::Copy;
     assert!(state.modal_paste_target_active());

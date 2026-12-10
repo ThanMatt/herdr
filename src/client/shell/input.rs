@@ -19,7 +19,7 @@ fn is_retained_selection_copy_key(key: &crate::input::TerminalKey) -> bool {
 ///
 /// Navigate mode checks this only after keybinding dispatch, so a configured
 /// Ctrl+[ binding keeps working and this stays a fallback cancel.
-fn is_ctrl_bracket_key(key: &crate::input::TerminalKey) -> bool {
+pub(super) fn is_ctrl_bracket_key(key: &crate::input::TerminalKey) -> bool {
     key.code == KeyCode::Char('[') && key.modifiers == KeyModifiers::CONTROL
 }
 
@@ -728,6 +728,9 @@ impl ClientShellState {
                     .is_none_or(|copy_mode| copy_mode.search_prompt.is_none())
                     && self.config.keybinds.matches_prefix(key)
                 {
+                    if let Some(copy_mode) = self.copy_mode.as_mut() {
+                        copy_mode.find_pending = None;
+                    }
                     self.mode = ClientShellMode::Prefix;
                     outcome.repaint = true;
                 } else {
@@ -1046,6 +1049,7 @@ impl ClientShellState {
     ) {
         let resize_bindings = &self.config.keybinds.keybinds.resize_mode;
         if key.code == KeyCode::Esc
+            || is_ctrl_bracket_key(key)
             || key.code == KeyCode::Enter
             || resize_bindings.matches_prefix_key(key)
             || resize_bindings.matches_direct_key(key)

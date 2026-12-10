@@ -2463,19 +2463,58 @@
           "type": "object"
         },
         "PaneCopyMotion": {
-          "enum": [
-            "line_end",
-            "first_non_blank",
-            "next_word_start",
-            "previous_word_start",
-            "next_word_end",
-            "next_big_word_start",
-            "previous_big_word_start",
-            "next_big_word_end",
-            "previous_paragraph",
-            "next_paragraph"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "line_end",
+                "first_non_blank",
+                "next_word_start",
+                "previous_word_start",
+                "next_word_end",
+                "next_big_word_start",
+                "previous_big_word_start",
+                "next_big_word_end",
+                "previous_paragraph",
+                "next_paragraph"
+              ],
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Vim `f`/`F`/`t`/`T`: the next (`forward`) or previous occurrence of `ch`\non the cursor's row, or the cell just before it when `till` is set.\n`repeat` is set for `;`/`,` so a till motion skips a match that would\nleave the cursor where it already is.",
+              "properties": {
+                "find_char": {
+                  "properties": {
+                    "ch": {
+                      "maxLength": 1,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "forward": {
+                      "type": "boolean"
+                    },
+                    "repeat": {
+                      "type": "boolean"
+                    },
+                    "till": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ch",
+                    "forward",
+                    "till",
+                    "repeat"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "find_char"
+              ],
+              "type": "object"
+            }
+          ]
         },
         "PaneCopyMotionParams": {
           "properties": {

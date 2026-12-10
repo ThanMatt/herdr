@@ -311,7 +311,9 @@ impl App {
             return encode_error(id, "stale_content", "pane content changed");
         }
         let target = match params.motion {
-            PaneCopyMotion::LineEnd | PaneCopyMotion::FirstNonBlank => {
+            PaneCopyMotion::LineEnd
+            | PaneCopyMotion::FirstNonBlank
+            | PaneCopyMotion::FindChar { .. } => {
                 let width = runtime
                     .terminal_dimensions()
                     .map_or(1, |(cols, _)| cols.max(1));
@@ -334,6 +336,20 @@ impl App {
                     PaneCopyMotion::FirstNonBlank => {
                         crate::copy_mode::first_non_blank_col(&text).unwrap_or(0)
                     }
+                    PaneCopyMotion::FindChar {
+                        ch,
+                        forward,
+                        till,
+                        repeat,
+                    } => crate::copy_mode::find_char_col(
+                        &text,
+                        params.cursor.col,
+                        ch,
+                        forward,
+                        till,
+                        repeat,
+                    )
+                    .unwrap_or(params.cursor.col),
                     _ => unreachable!(),
                 };
                 crate::pane::TerminalTextPoint {
@@ -2624,6 +2640,50 @@ mod tests {
                 content_revision: 0,
             }
         );
+    }
+
+    #[tokio::test]
+    async fn api_find_char_motion_stays_on_the_cursor_row() {
+        let (mut app, public_pane_id) = app_with_test_workspace();
+        let pane_id = app.state.workspaces[0].tabs[0].root_pane;
+        app.state.insert_test_runtime(
+            pane_id,
+            crate::terminal::TerminalRuntime::test_with_scrollback_bytes(
+                20,
+                5,
+                1000,
+                b"hello world\r\nzzz o",
+            ),
+        );
+        let mut find = |col: u16, ch: char, forward: bool, till: bool| {
+            let response = app.handle_pane_copy_motion(
+                "req".into(),
+                PaneCopyMotionParams {
+                    pane_id: public_pane_id.clone(),
+                    cursor: PaneTextPoint { row: 0, col },
+                    motion: PaneCopyMotion::FindChar {
+                        ch,
+                        forward,
+                        till,
+                        repeat: false,
+                    },
+                    content_revision: None,
+                },
+            );
+            let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+            match success.result {
+                ResponseResult::PaneCopyMotion { cursor, .. } => cursor,
+                other => panic!("unexpected result {other:?}"),
+            }
+        };
+
+        assert_eq!(find(0, 'o', true, false), PaneTextPoint { row: 0, col: 4 });
+        assert_eq!(find(4, 'o', true, false), PaneTextPoint { row: 0, col: 7 });
+        assert_eq!(find(0, 'w', true, true), PaneTextPoint { row: 0, col: 5 });
+        assert_eq!(find(10, 'l', false, false), PaneTextPoint { row: 0, col: 9 });
+        // No later 'o' on row 0: the cursor stays put rather than wrapping to row 1.
+        assert_eq!(find(7, 'o', true, false), PaneTextPoint { row: 0, col: 7 });
+        assert_eq!(find(3, 'q', true, false), PaneTextPoint { row: 0, col: 3 });
     }
 
     #[tokio::test]

@@ -158,6 +158,21 @@ pub(super) fn render_mode_bar(
                         buffer.set_string(bar.right() - footer_width, bar.y, footer, base);
                     }
                     return Some(bar);
+                } else if let Some(find) = copy_mode.find_pending {
+                    let marker = match (find.forward, find.till) {
+                        (true, false) => "f",
+                        (false, false) => "F",
+                        (true, true) => "t",
+                        (false, true) => "T",
+                    };
+                    segments.extend([
+                        (" COPY ".to_owned(), mode_style),
+                        (" ".to_owned(), base),
+                        (marker.to_owned(), key),
+                        (" type a character to jump to  ".to_owned(), base),
+                        ("esc".to_owned(), key),
+                        (" cancel".to_owned(), base),
+                    ]);
                 } else {
                     let select = if copy_mode.selection.is_some() {
                         "selecting"
@@ -178,7 +193,7 @@ pub(super) fn render_mode_bar(
                     segments.extend([
                         (" COPY ".to_owned(), mode_style),
                         (" ".to_owned(), base),
-                        ("h/j/k/l w/b/e { }".to_owned(), key),
+                        ("h/j/k/l w/b/e f/t H/M/L".to_owned(), key),
                         (" move  ".to_owned(), base),
                         ("/ ?".to_owned(), key),
                         (" search  ".to_owned(), base),

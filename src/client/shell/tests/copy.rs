@@ -40,6 +40,8 @@ fn pasted_help_and_copy_queries_normalize_single_line_text() {
         search_current_global: None,
         search_generation: 0,
         copy_after_search: false,
+        find_pending: None,
+        last_find: None,
     });
 
     assert!(state.insert_copy_search_text("needle\r\n"));
@@ -2307,4 +2309,173 @@ fn copy_mode_repeat_during_projection_gap_stays_active() {
             Some(19)
         );
     }
+}
+
+fn vim_copy_mode_state(height: u16) -> ClientShellState {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snapshot()));
+    let mut pane_surface = surface();
+    pane_surface.panes[0].rect.height = height;
+    pane_surface.panes[0].inner_rect.height = height;
+    pane_surface.panes[0].scroll = Some(crate::protocol::PaneSurfaceScrollMetrics {
+        offset_from_bottom: 0,
+        max_offset_from_bottom: 20,
+        viewport_rows: u64::from(height),
+    });
+    state.set_pane_surface(pane_surface);
+    state.compose(106, 20).expect("composed frame");
+    let mut enter = ClientShellInput::default();
+    state.record_binding(
+        crate::input::KeybindMatch::Action(crate::input::KeybindAction::CopyMode),
+        &mut enter,
+    );
+    assert_eq!(state.mode, ClientShellMode::Copy);
+    state
+}
+
+fn press(state: &mut ClientShellState, code: KeyCode, modifiers: KeyModifiers) -> ClientShellInput {
+    state.handle_raw_events(vec![RawInputEvent::Key(crate::input::TerminalKey::new(
+        code, modifiers,
+    ))])
+}
+
+/// The single copy motion request `input` sent, answered so the next key runs.
+fn answer_copy_motion(
+    state: &mut ClientShellState,
+    input: &ClientShellInput,
+    col: u16,
+) -> crate::api::schema::PaneCopyMotionParams {
+    let [ClientShellAction::Endpoint { request, .. }] = &input.actions[..] else {
+        panic!("expected one endpoint request, got {:?}", input.actions);
+    };
+    let crate::api::schema::Method::PaneCopyMotion(params) = &request.method else {
+        panic!("expected a copy motion, got {:?}", request.method);
+    };
+    let params = params.clone();
+    state.handle_endpoint_result(
+        "boot-1",
+        &request.id,
+        Ok(crate::api::schema::ResponseResult::PaneCopyMotion {
+            pane_id: "pane_1".into(),
+            cursor: crate::api::schema::PaneTextPoint {
+                row: params.cursor.row,
+                col,
+            },
+            content_revision: 0,
+        }),
+    );
+    params
+}
+
+fn find_char(
+    ch: char,
+    forward: bool,
+    till: bool,
+    repeat: bool,
+) -> crate::api::schema::PaneCopyMotion {
+    crate::api::schema::PaneCopyMotion::FindChar {
+        ch,
+        forward,
+        till,
+        repeat,
+    }
+}
+
+#[test]
+fn copy_mode_find_char_waits_for_its_character_and_repeats_with_semicolon_and_comma() {
+    let mut state = vim_copy_mode_state(2);
+
+    let pending = press(&mut state, KeyCode::Char('f'), KeyModifiers::empty());
+    assert!(pending.actions.is_empty(), "f alone must not move");
+    assert!(state.copy_mode.as_ref().unwrap().find_pending.is_some());
+
+    let find = press(&mut state, KeyCode::Char('x'), KeyModifiers::empty());
+    let params = answer_copy_motion(&mut state, &find, 5);
+    assert_eq!(params.motion, find_char('x', true, false, false));
+    assert_eq!(state.copy_mode.as_ref().unwrap().cursor.col, 5);
+    assert!(state.copy_mode.as_ref().unwrap().find_pending.is_none());
+
+    let again = press(&mut state, KeyCode::Char(';'), KeyModifiers::empty());
+    let params = answer_copy_motion(&mut state, &again, 9);
+    assert_eq!(params.motion, find_char('x', true, false, true));
+    assert_eq!(params.cursor.col, 5);
+
+    let back = press(&mut state, KeyCode::Char(','), KeyModifiers::empty());
+    let params = answer_copy_motion(&mut state, &back, 5);
+    assert_eq!(params.motion, find_char('x', false, false, true));
+
+    // `,` did not flip the remembered direction: `;` still searches forward.
+    let forward = press(&mut state, KeyCode::Char(';'), KeyModifiers::empty());
+    let params = answer_copy_motion(&mut state, &forward, 9);
+    assert_eq!(params.motion, find_char('x', true, false, true));
+
+    // Shifted letters reach the find as uppercase: `T` then `X`.
+    press(&mut state, KeyCode::Char('T'), KeyModifiers::SHIFT);
+    let till = press(&mut state, KeyCode::Char('x'), KeyModifiers::SHIFT);
+    let params = answer_copy_motion(&mut state, &till, 3);
+    assert_eq!(params.motion, find_char('X', false, true, false));
+}
+
+#[test]
+fn copy_mode_find_char_is_cancelled_by_esc_and_ctrl_bracket() {
+    let mut state = vim_copy_mode_state(2);
+    for cancel in [
+        (KeyCode::Esc, KeyModifiers::empty()),
+        (KeyCode::Char('['), KeyModifiers::CONTROL),
+    ] {
+        press(&mut state, KeyCode::Char('f'), KeyModifiers::empty());
+        let cancelled = press(&mut state, cancel.0, cancel.1);
+        assert!(cancelled.actions.is_empty());
+        assert_eq!(state.mode, ClientShellMode::Copy, "cancel keeps copy mode");
+        assert!(state.copy_mode.as_ref().unwrap().find_pending.is_none());
+        assert!(state.copy_mode.as_ref().unwrap().last_find.is_none());
+    }
+    // Nothing to repeat yet.
+    let repeat = press(&mut state, KeyCode::Char(';'), KeyModifiers::empty());
+    assert!(repeat.actions.is_empty());
+}
+
+#[test]
+fn copy_mode_h_m_l_land_on_visible_rows_at_their_first_non_blank() {
+    // 9 rows; the last is under the mode bar, so H/M/L span rows 0..=7 of the
+    // viewport, which starts at absolute row 20 with 20 rows of history.
+    let mut state = vim_copy_mode_state(9);
+    for (key, row) in [('H', 20), ('M', 23), ('L', 27)] {
+        let input = press(&mut state, KeyCode::Char(key), KeyModifiers::SHIFT);
+        let params = answer_copy_motion(&mut state, &input, 2);
+        assert_eq!(
+            params.motion,
+            crate::api::schema::PaneCopyMotion::FirstNonBlank,
+            "{key}"
+        );
+        assert_eq!(params.cursor.row, row, "{key}");
+        assert_eq!(params.cursor.col, 0, "{key}");
+        let cursor = state.copy_mode.as_ref().unwrap().cursor;
+        assert_eq!((cursor.row, cursor.col), (row, 2), "{key}");
+    }
+}
+
+#[test]
+fn ctrl_bracket_clears_then_exits_copy_mode_like_esc() {
+    let mut state = vim_copy_mode_state(2);
+    press(&mut state, KeyCode::Char('v'), KeyModifiers::empty());
+    assert!(state.copy_mode.as_ref().unwrap().selection.is_some());
+
+    press(&mut state, KeyCode::Char('['), KeyModifiers::CONTROL);
+    assert_eq!(state.mode, ClientShellMode::Copy);
+    assert!(state.copy_mode.as_ref().unwrap().selection.is_none());
+
+    press(&mut state, KeyCode::Char('['), KeyModifiers::CONTROL);
+    assert_eq!(state.mode, ClientShellMode::Terminal);
+    assert!(state.copy_mode.is_none());
+}
+
+#[test]
+fn ctrl_bracket_closes_the_copy_search_prompt() {
+    let mut state = vim_copy_mode_state(2);
+    press(&mut state, KeyCode::Char('/'), KeyModifiers::empty());
+    assert!(state.copy_mode.as_ref().unwrap().search_prompt.is_some());
+    press(&mut state, KeyCode::Char('['), KeyModifiers::CONTROL);
+    assert_eq!(state.mode, ClientShellMode::Copy);
+    assert!(state.copy_mode.as_ref().unwrap().search_prompt.is_none());
 }
